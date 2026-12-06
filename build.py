@@ -2,7 +2,7 @@ import pathlib, json
 from PIL import Image, ImageDraw, ImageFont
 root = pathlib.Path(__file__).parent
 src, dist = root/'src', root
-order = ['core.js','widgets_math.js','widgets_math2.js','widgets_pc.js','widgets_pc2.js','content_helpers.js','chapters.js','content_math.js','content_math2.js','content_pc.js','content_pc2.js']
+order = ['core.js','rewards.js','widgets_math.js','widgets_math2.js','widgets_pc.js','widgets_pc2.js','content_helpers.js','chapters.js','content_math.js','content_math2.js','content_pc.js','content_pc2.js']
 css = (src/'styles.css').read_text()
 scripts = '\n'.join(f'<script>\n{(src/f).read_text()}\n</script>' for f in order)
 html = f'''<!doctype html>

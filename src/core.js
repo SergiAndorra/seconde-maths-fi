@@ -45,8 +45,15 @@ let S = loadState();
 let storageOK = true;
 function save() { try { localStorage.setItem(APP.key, JSON.stringify(S)); storageOK = true; } catch (e) { storageOK = false; } }
 function rec(id) { return S.c[id] || (S.c[id] = { b: 0, d: null, n: 0, ok: 0, ko: 0, l: null, qi: [] }); }
-function status(id) { const r = S.c[id]; if (!r || !r.n) return 'new'; if (r.b >= 3) return 'ok'; if (r.b === 0) return 'weak'; return 'learn'; }
-const STATUS_LABEL = { new: 'pas encore vue', learn: 'en cours', weak: 'à retravailler', ok: 'maîtrisée' };
+function status(id) {
+  const r = S.c[id];
+  if (!isCollege(id) && S.keys && S.keys.includes(id)) return 'ok';   // une clé gagnée ne se perd jamais
+  if (!r || !r.n) return 'new';
+  if (isCollege(id) && r.b >= 3) return 'ok';
+  if (r.b === 0) return 'weak';
+  return 'learn';
+}
+const STATUS_LABEL = { new: 'pas encore vue', learn: 'en cours', weak: 'à retravailler', ok: 'maîtrisée 🗝️' };
 function recentlyMastered(id) { const r = S.c[id]; return !!(r && r.b >= 2 && r.l && dayDiff(r.l, today()) <= 21); }
 function markResult(id, ok) {
   const r = rec(id), t = today();
@@ -195,7 +202,7 @@ function ask(cid, mode, pre) {
   SES.asked.add(cid); SES.worked.add(cid);
   SES.cnt[cid] = (SES.cnt[cid] || 0) + 1; if (mode === 'normal') SES.last = cid;
   const q = buildQ(cid);
-  CUR = { cid, mode, q };
+  CUR = { cid, mode, q, t0: Date.now(), left: false };
   const card = h('div', { class: 'card' });
   if (pre) card.append(h('div', { class: 'fb info', html: pre }));
   card.append(subjTag(cid), h('div', { class: 'qtext', html: q.q }));
@@ -226,7 +233,12 @@ function answer(i) {
   const ch = idk ? null : q.c[i];
   const ok = !!(ch && ch.ok);
   markResult(cid, ok);
+  clockCheck();
+  logAnswer(cid, ok, (Date.now() - CUR.t0) / 1000, CUR.left);
+  const reward = ok ? creditDay(cid, !CUR.left) : null;
+  save();
   SES.answered++; if (ok) SES.correct++;
+  if (reward) SES.keys = (SES.keys || 0) + 1;
   CUR.btns.forEach((b, j) => { b.disabled = true; if (q.c[j].ok) b.classList.add('ok'); else if (j === i) b.classList.add('ko'); else b.classList.add('dim'); });
   CUR.foot.remove();
   const next = decide(ok, ch, idk);
@@ -241,10 +253,13 @@ function answer(i) {
     fb.append(h('p', { html: 'La bonne réponse : <b>' + good.t + '</b>' }));
     if (q.exp) fb.append(h('p', { class: 'muted', html: q.exp }));
   }
+  if (ok && CUR.left && !isCollege(cid)) fb.append(h('p', { class: 'small muted' }, '⚠️ Tu as quitté Déclic pendant la question : cette réponse ne compte pas pour les clés.'));
+  else if (ok && !reward && !isCollege(cid) && !hasKey(cid)) fb.append(h('p', { class: 'small' }, `🗝️ ${title(cid)} : ${keyDays(cid)}/${KEY_DAYS} jours réussis`));
   if (next.msg) fb.append(h('div', { class: 'cause' }, h('span', { class: 'ico' }, next.ico || '🔎'), h('p', { html: next.msg })));
   fb.append(h('button', { class: 'btn accent wide', style: 'margin-top:10px', onclick: () => go(next) }, next.label || 'Continuer'));
   CUR.card.append(fb);
   fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (reward) setTimeout(() => showReward(reward), 600);
 }
 function decide(ok, ch, idk) {
   const { cid, mode } = CUR, st = SES.stack;
@@ -308,6 +323,7 @@ function summary(empty) {
   card.append(h('div', { class: 'sum-star' }, n === 0 ? '🌱' : ok / Math.max(n, 1) >= .7 ? '🌟' : '💪'));
   card.append(h('h1', { style: 'text-align:center' }, empty && n === 0 ? 'Tout est à jour !' : 'Séance terminée'));
   if (n) card.append(h('p', { style: 'text-align:center', html: `${ok} bonne${ok > 1 ? 's' : ''} réponse${ok > 1 ? 's' : ''} sur ${n} · ${SES.lessons} explication${SES.lessons > 1 ? 's' : ''} vue${SES.lessons > 1 ? 's' : ''}` }));
+  if (SES.keys) card.append(h('p', { style: 'text-align:center;font-weight:700' }, `🗝️ ${SES.keys} nouvelle${SES.keys > 1 ? 's' : ''} clé${SES.keys > 1 ? 's' : ''} pendant cette séance !`));
   if (empty) card.append(h('p', { class: 'muted', style: 'text-align:center' }, 'Il n’y a plus de nouvelle notion disponible pour cette matière aujourd’hui. Réactive des chapitres dans Réglages ou reviens demain pour les révisions.'));
   const list = h('div', { class: 'cpills', style: 'justify-content:center;margin:12px 0' });
   SES.worked.forEach(id => list.append(h('span', { class: 'cpill s-' + ({ new: 'new', learn: 'learn', weak: 'weak', ok: 'ok' })[status(id)] }, CO[id].title)));
@@ -351,7 +367,7 @@ function home() {
     h('button', { class: 'btn ghost', style: 'flex:1', onclick: settings }, '⚙️ Réglages'),
     h('button', { class: 'btn ghost', style: 'flex:1', onclick: help }, '❓ Mode d’emploi'));
   const warn = storageOK ? null : h('div', { class: 'fb ko' }, 'Attention : ce navigateur n’enregistre pas la progression (navigation privée ?). Ouvre l’application dans Safari normal ou depuis l’écran d’accueil.');
-  screen(hero, warn, subs, h('div', { style: 'margin-top:12px' }, themesBtn), nav);
+  screen(hero, warn, treasureCard(), subs, h('div', { style: 'margin-top:12px' }, themesBtn), nav);
 }
 
 /* ---------- carte ---------- */
@@ -388,6 +404,7 @@ function sheet(cid, back) {
   const r = S.c[cid];
   const card = h('div', { class: 'card' }, subjTag(cid), h('h2', null, CO[cid].title),
     h('p', null, 'État : ', h('b', null, STATUS_LABEL[status(cid)])),
+    !isCollege(cid) ? h('p', { class: 'small' }, hasKey(cid) ? '🗝️ Clé gagnée pour cette notion.' : `🗝️ Jours réussis : ${keyDays(cid)}/${KEY_DAYS} (encore ${KEY_DAYS - keyDays(cid)} pour gagner la clé)`) : null,
     r && r.n ? h('p', { class: 'small muted' }, `${r.ok} bonne(s) réponse(s), ${r.ko} erreur(s). Prochaine révision : ${r.d <= today() ? 'aujourd’hui' : r.d.split('-').reverse().join('/')}.`) : null,
     CO[cid].prereq.length ? h('p', { class: 'small muted' }, 'S’appuie sur : ' + CO[cid].prereq.filter(p => CO[p]).map(p => CO[p].title).join(' · ')) : null,
     h('div', { class: 'row', style: 'margin-top:12px' },
@@ -453,8 +470,8 @@ function settings() {
     h('p', { class: 'small muted' }, 'Ta progression est enregistrée sur cet appareil. Pour la mettre à l’abri ou la transférer, copie le code de sauvegarde et garde-le (dans Notes, par exemple).'),
     h('div', { class: 'row' },
       h('button', { class: 'btn small ghost', onclick: () => { code.value = btoa(unescape(encodeURIComponent(JSON.stringify(S)))); code.select(); try { navigator.clipboard.writeText(code.value); toast('Code copié.'); } catch (e) { } } }, 'Créer le code'),
-      h('button', { class: 'btn small ghost', onclick: () => { const v = prompt('Colle ici ton code de sauvegarde :'); if (!v) return; try { const o = JSON.parse(decodeURIComponent(escape(atob(v.trim())))); if (o.v !== 1) throw 0; S = o; save(); toast('Progression restaurée.'); home(); } catch (e) { alert('Code invalide.'); } } }, 'Restaurer un code'),
-      h('button', { class: 'btn small ghost', onclick: () => { if (confirm('Effacer toute la progression ?') && confirm('Vraiment ? C’est définitif.')) { S = freshState(); save(); home(); } } }, 'Tout effacer')),
+      h('button', { class: 'btn small ghost', onclick: () => { const v = prompt('Colle ici ton code de sauvegarde :'); if (!v) return; try { const o = JSON.parse(decodeURIComponent(escape(atob(v.trim())))); if (o.v !== 1) throw 0; S = migrate(o); save(); toast('Progression restaurée.'); home(); } catch (e) { alert('Code invalide.'); } } }, 'Restaurer un code'),
+      h('button', { class: 'btn small ghost', onclick: () => { if (confirm('Effacer toute la progression ?') && confirm('Vraiment ? C’est définitif.')) { S = migrate(freshState()); save(); home(); } } }, 'Tout effacer')),
     code);
   const install = h('div', { class: 'card' }, h('h2', null, 'Installer sur l’iPad'),
     h('p', { html: 'Dans Safari, touche le bouton <b>Partager</b> (le carré avec une flèche), puis <b>Sur l’écran d’accueil</b>. L’application s’ouvrira alors en plein écran, et ta progression sera mieux conservée.' }));
@@ -470,7 +487,9 @@ function help() {
   <p>4. Les notions reviennent les jours suivants pour être révisées : le lendemain si tu t’es trompée, puis de plus en plus espacées quand tu réussis.</p>
   <p><b>Je ne sais pas</b> : mieux vaut le dire que deviner, l’application t’aide aussitôt.</p>
   <p><b>Pas encore vu en classe</b> : le chapitre est mis de côté jusqu’à ce que tu le réactives dans Réglages.</p>
-  <p><b>Ma carte</b> montre toutes les notions et leur état. Touche une notion pour revoir la leçon ou t’entraîner.</p>` });
+  <p><b>Ma carte</b> montre toutes les notions et leur état. Touche une notion pour revoir la leçon ou t’entraîner.</p>
+  <h2>Les coffres 🎁</h2>
+  <p>Réussis une notion ${KEY_DAYS} jours différents : tu gagnes une clé. 5 clés ouvrent un coffre avec un cadeau. Les ${FINAL_PRIZES.length} dernières notions donnent chacune un prix direct. Touche la carte du coffre sur l’accueil pour voir tes trésors.</p>` });
   screen(h('div', { class: 'topbar' }, h('button', { class: 'iconbtn', onclick: home }, '⌂'), h('h1', null, 'Mode d’emploi')), c);
 }
-window.addEventListener('DOMContentLoaded', home);
+window.addEventListener('DOMContentLoaded', () => { S = migrate(S); clockCheck(); save(); home(); if (!S.rw.intro) introRewards(); });
