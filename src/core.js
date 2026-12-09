@@ -367,7 +367,7 @@ function home() {
     h('button', { class: 'btn ghost', style: 'flex:1', onclick: settings }, '⚙️ Réglages'),
     h('button', { class: 'btn ghost', style: 'flex:1', onclick: help }, '❓ Mode d’emploi'));
   const warn = storageOK ? null : h('div', { class: 'fb ko' }, 'Attention : ce navigateur n’enregistre pas la progression (navigation privée ?). Ouvre l’application dans Safari normal ou depuis l’écran d’accueil.');
-  screen(hero, warn, treasureCard(), subs, h('div', { style: 'margin-top:12px' }, themesBtn), nav);
+  screen(hero, warn, h('div', { style: 'margin:12px 0' }, themesBtn), treasureCard(), subs, nav);
 }
 
 /* ---------- carte ---------- */
